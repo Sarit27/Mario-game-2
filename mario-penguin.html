@@ -1,0 +1,464 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mario Penguin Adventure</title>
+  <style>
+    :root { background: #87CEEB; }
+    html,body{ height:100%; margin:0; display:flex; align-items:center; justify-content:center; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial; }
+    .wrap{ width:100%; max-width:1000px; }
+    canvas{ width:100%; background:#87CEEB; display:block; border:2px solid #333; box-shadow: 0 8px 20px rgba(0,0,0,0.1); }
+    .info{ margin-top:10px; display:flex; justify-content:space-between; gap:12px; }
+    .info div{ font-size:14px; color:#333; font-weight: bold; }
+    .controls{ color:#555; font-size:13px; }
+    button{ padding:8px 12px; border-radius:8px; border:1px solid #333; background:#fff; cursor:pointer; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <canvas id="game"></canvas>
+    <div class="info">
+      <div>Score: <span id="score">0</span> | Lives: <span id="lives">3</span> | Coins: <span id="coins">0</span></div>
+      <div class="controls">Controls: A/D or ←/→ = move, W/Space/↑ = jump, S/↓ = duck</div>
+      <div><button id="restartBtn">Restart</button></div>
+    </div>
+  </div>
+
+<script>
+// Mario-style penguin platformer game
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  let W = 1000, H = 400; // logical size
+  const DPR = window.devicePixelRatio || 1;
+
+  function resize(){
+    const rect = canvas.getBoundingClientRect();
+    canvas.width = rect.width * DPR;
+    canvas.height = H * DPR;
+    canvas.style.height = H + 'px';
+    canvas.style.width = rect.width + 'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+  }
+
+  canvas.width = W; canvas.height = H;
+  resize();
+  window.addEventListener('resize', resize);
+
+  // Game state
+  let camera = { x: 0, y: 0 };
+  let keys = {};
+  let frame = 0;
+  let score = 0;
+  let lives = 3;
+  let coins = 0;
+  let gameRunning = true;
+
+  // Player (Penguin)
+  const player = {
+    x: 100,
+    y: H - 100,
+    w: 32,
+    h: 32,
+    vx: 0,
+    vy: 0,
+    onGround: false,
+    ducking: false,
+    facing: 1, // 1 = right, -1 = left
+    speed: 4,
+    jumpPower: 12,
+    size: 'small', // small, big, fire
+    invulnerable: 0
+  };
+
+  // Level elements
+  const platforms = [
+    // Ground
+    { x: 0, y: H - 40, w: 2000, h: 40, type: 'ground' },
+    // Floating platforms
+    { x: 300, y: H - 120, w: 128, h: 20, type: 'platform' },
+    { x: 500, y: H - 180, w: 128, h: 20, type: 'platform' },
+    { x: 700, y: H - 140, w: 96, h: 20, type: 'platform' },
+    { x: 900, y: H - 200, w: 128, h: 20, type: 'platform' },
+    { x: 1100, y: H - 120, w: 96, h: 20, type: 'platform' },
+    { x: 1300, y: H - 160, w: 128, h: 20, type: 'platform' },
+    // Blocks
+    { x: 350, y: H - 160, w: 32, h: 32, type: 'block' },
+    { x: 382, y: H - 160, w: 32, h: 32, type: 'coin-block' },
+    { x: 414, y: H - 160, w: 32, h: 32, type: 'block' },
+    { x: 750, y: H - 180, w: 32, h: 32, type: 'coin-block' },
+    { x: 1150, y: H - 160, w: 32, h: 32, type: 'power-block' }
+  ];
+
+  const enemies = [
+    { x: 400, y: H - 60, w: 24, h: 24, vx: -1, type: 'goomba', alive: true },
+    { x: 600, y: H - 60, w: 24, h: 24, vx: -1, type: 'goomba', alive: true },
+    { x: 1000, y: H - 60, w: 24, h: 24, vx: -1, type: 'goomba', alive: true },
+    { x: 1400, y: H - 60, w: 24, h: 24, vx: -1, type: 'goomba', alive: true }
+  ];
+
+  const collectibles = [
+    { x: 320, y: H - 100, w: 16, h: 16, type: 'coin', collected: false },
+    { x: 520, y: H - 160, w: 16, h: 16, type: 'coin', collected: false },
+    { x: 720, y: H - 120, w: 16, h: 16, type: 'coin', collected: false },
+    { x: 920, y: H - 180, w: 16, h: 16, type: 'coin', collected: false },
+    { x: 1120, y: H - 100, w: 16, h: 16, type: 'coin', collected: false }
+  ];
+
+  function reset(){
+    player.x = 100;
+    player.y = H - 100;
+    player.vx = 0;
+    player.vy = 0;
+    player.size = 'small';
+    player.invulnerable = 0;
+    camera.x = 0;
+    score = 0;
+    lives = 3;
+    coins = 0;
+    gameRunning = true;
+    
+    // Reset enemies
+    enemies.forEach(enemy => {
+      enemy.alive = true;
+      enemy.vx = enemy.type === 'goomba' ? -1 : -1;
+    });
+    
+    // Reset collectibles
+    collectibles.forEach(item => item.collected = false);
+    
+    updateUI();
+    loop();
+  }
+
+  function updateUI(){
+    document.getElementById('score').textContent = score;
+    document.getElementById('lives').textContent = lives;
+    document.getElementById('coins').textContent = coins;
+  }
+
+  function checkCollision(rect1, rect2){
+    return rect1.x < rect2.x + rect2.w &&
+           rect1.x + rect1.w > rect2.x &&
+           rect1.y < rect2.y + rect2.h &&
+           rect1.y + rect1.h > rect2.y;
+  }
+
+  function update(){
+    if(!gameRunning) return;
+    frame++;
+    
+    if(player.invulnerable > 0) player.invulnerable--;
+
+    // Input handling
+    if(keys['KeyA'] || keys['ArrowLeft']) {
+      player.vx = -player.speed;
+      player.facing = -1;
+    } else if(keys['KeyD'] || keys['ArrowRight']) {
+      player.vx = player.speed;
+      player.facing = 1;
+    } else {
+      player.vx *= 0.8; // friction
+    }
+
+    if((keys['KeyW'] || keys['Space'] || keys['ArrowUp']) && player.onGround) {
+      player.vy = -player.jumpPower;
+      player.onGround = false;
+    }
+
+    player.ducking = keys['KeyS'] || keys['ArrowDown'];
+
+    // Physics
+    player.vy += 0.6; // gravity
+    player.x += player.vx;
+    player.y += player.vy;
+
+    // Platform collision
+    player.onGround = false;
+    for(const platform of platforms) {
+      if(checkCollision(player, platform)) {
+        // Top collision (landing)
+        if(player.vy > 0 && player.y < platform.y) {
+          player.y = platform.y - player.h;
+          player.vy = 0;
+          player.onGround = true;
+        }
+        // Bottom collision (hitting from below)
+        else if(player.vy < 0 && player.y > platform.y) {
+          player.y = platform.y + platform.h;
+          player.vy = 0;
+          
+          // Hit block from below
+          if(platform.type === 'coin-block' || platform.type === 'power-block') {
+            if(platform.type === 'coin-block') {
+              coins += 1;
+              score += 200;
+            } else if(platform.type === 'power-block') {
+              player.size = player.size === 'small' ? 'big' : 'fire';
+              score += 1000;
+            }
+            platform.type = 'block'; // Convert to regular block
+          }
+        }
+        // Side collision
+        else if(player.vx > 0) {
+          player.x = platform.x - player.w;
+          player.vx = 0;
+        } else if(player.vx < 0) {
+          player.x = platform.x + platform.w;
+          player.vx = 0;
+        }
+      }
+    }
+
+    // Enemy movement and collision
+    enemies.forEach(enemy => {
+      if(!enemy.alive) return;
+      
+      enemy.x += enemy.vx;
+      
+      // Enemy platform collision (simple)
+      let onPlatform = false;
+      for(const platform of platforms) {
+        if(enemy.x + enemy.w > platform.x && enemy.x < platform.x + platform.w &&
+           enemy.y + enemy.h >= platform.y && enemy.y + enemy.h <= platform.y + 20) {
+          onPlatform = true;
+          break;
+        }
+      }
+      
+      // Turn around at platform edges or walls
+      if(!onPlatform || enemy.x <= 0 || enemy.x >= 1900) {
+        enemy.vx *= -1;
+      }
+      
+      // Player-enemy collision
+      if(checkCollision(player, enemy) && player.invulnerable === 0) {
+        // Jump on enemy
+        if(player.vy > 0 && player.y < enemy.y) {
+          enemy.alive = false;
+          player.vy = -8; // bounce
+          score += 100;
+        } else {
+          // Get hurt
+          if(player.size === 'fire') {
+            player.size = 'big';
+          } else if(player.size === 'big') {
+            player.size = 'small';
+          } else {
+            lives--;
+            if(lives <= 0) {
+              gameRunning = false;
+            }
+          }
+          player.invulnerable = 120; // 2 seconds
+        }
+      }
+    });
+
+    // Collectibles
+    collectibles.forEach(item => {
+      if(!item.collected && checkCollision(player, item)) {
+        item.collected = true;
+        if(item.type === 'coin') {
+          coins++;
+          score += 200;
+        }
+      }
+    });
+
+    // Camera follow player
+    camera.x = player.x - W/2;
+    if(camera.x < 0) camera.x = 0;
+    if(camera.x > 1000) camera.x = 1000;
+
+    // Death check
+    if(player.y > H + 100) {
+      lives--;
+      if(lives <= 0) {
+        gameRunning = false;
+      } else {
+        player.x = 100;
+        player.y = H - 100;
+        player.vx = 0;
+        player.vy = 0;
+        camera.x = 0;
+      }
+    }
+
+    updateUI();
+  }
+
+  function drawPenguin(x, y) {
+    const px = x - camera.x;
+    const py = y;
+    const size = player.size === 'big' || player.size === 'fire' ? 1.5 : 1;
+    const w = 32 * size;
+    const h = 32 * size;
+    
+    // Flash when invulnerable
+    if(player.invulnerable > 0 && frame % 10 < 5) return;
+    
+    // Penguin body (black)
+    ctx.fillStyle = player.size === 'fire' ? '#ff4444' : '#2c2c2c';
+    ctx.fillRect(px + 4*size, py, w - 8*size, h - 4*size);
+    
+    // Penguin belly (white)
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(px + 8*size, py + 6*size, w - 16*size, h - 12*size);
+    
+    // Beak (orange)
+    ctx.fillStyle = '#ff8c00';
+    const beakX = player.facing === 1 ? px + w - 4*size : px;
+    ctx.fillRect(beakX, py + 8*size, 4*size, 4*size);
+    
+    // Eye
+    ctx.fillStyle = '#fff';
+    const eyeX = player.facing === 1 ? px + w - 12*size : px + 8*size;
+    ctx.fillRect(eyeX, py + 4*size, 4*size, 4*size);
+    ctx.fillStyle = '#000';
+    ctx.fillRect(eyeX + 1*size, py + 5*size, 2*size, 2*size);
+    
+    // Feet
+    ctx.fillStyle = '#ff8c00';
+    ctx.fillRect(px + 6*size, py + h - 4*size, 6*size, 4*size);
+    ctx.fillRect(px + w - 12*size, py + h - 4*size, 6*size, 4*size);
+  }
+
+  function draw(){
+    // Sky gradient
+    const gradient = ctx.createLinearGradient(0, 0, 0, H);
+    gradient.addColorStop(0, '#87CEEB');
+    gradient.addColorStop(1, '#98D8E8');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, W, H);
+
+    // Clouds
+    ctx.fillStyle = '#fff';
+    for(let i = 0; i < 5; i++) {
+      const cloudX = (200 + i * 300 - camera.x * 0.3) % (W + 100);
+      ctx.fillRect(cloudX, 50 + i * 20, 60, 20);
+      ctx.fillRect(cloudX + 20, 40 + i * 20, 60, 20);
+      ctx.fillRect(cloudX + 40, 50 + i * 20, 60, 20);
+    }
+
+    // Platforms and blocks
+    platforms.forEach(platform => {
+      const px = platform.x - camera.x;
+      const py = platform.y;
+      
+      if(px + platform.w > -50 && px < W + 50) {
+        if(platform.type === 'ground') {
+          ctx.fillStyle = '#8B4513';
+          ctx.fillRect(px, py, platform.w, platform.h);
+          ctx.fillStyle = '#228B22';
+          ctx.fillRect(px, py, platform.w, 8);
+        } else if(platform.type === 'platform') {
+          ctx.fillStyle = '#8B4513';
+          ctx.fillRect(px, py, platform.w, platform.h);
+        } else if(platform.type === 'block') {
+          ctx.fillStyle = '#DEB887';
+          ctx.fillRect(px, py, platform.w, platform.h);
+          ctx.strokeStyle = '#8B4513';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(px, py, platform.w, platform.h);
+        } else if(platform.type === 'coin-block') {
+          ctx.fillStyle = '#FFD700';
+          ctx.fillRect(px, py, platform.w, platform.h);
+          ctx.fillStyle = '#FFA500';
+          ctx.fillRect(px + 8, py + 8, 16, 16);
+          ctx.fillStyle = '#FF8C00';
+          ctx.fillText('?', px + 12, py + 20);
+        } else if(platform.type === 'power-block') {
+          ctx.fillStyle = '#FF4500';
+          ctx.fillRect(px, py, platform.w, platform.h);
+          ctx.fillStyle = '#FF6347';
+          ctx.fillRect(px + 8, py + 8, 16, 16);
+          ctx.fillStyle = '#fff';
+          ctx.fillText('!', px + 14, py + 20);
+        }
+      }
+    });
+
+    // Enemies
+    enemies.forEach(enemy => {
+      if(!enemy.alive) return;
+      const ex = enemy.x - camera.x;
+      const ey = enemy.y;
+      
+      if(ex + enemy.w > -50 && ex < W + 50) {
+        ctx.fillStyle = '#8B4513';
+        ctx.fillRect(ex, ey, enemy.w, enemy.h);
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(ex + 4, ey + 4, 4, 4);
+        ctx.fillRect(ex + 16, ey + 4, 4, 4);
+        ctx.fillStyle = '#000';
+        ctx.fillRect(ex + 5, ey + 5, 2, 2);
+        ctx.fillRect(ex + 17, ey + 5, 2, 2);
+      }
+    });
+
+    // Collectibles
+    collectibles.forEach(item => {
+      if(item.collected) return;
+      const ix = item.x - camera.x;
+      const iy = item.y;
+      
+      if(ix + item.w > -50 && ix < W + 50) {
+        if(item.type === 'coin') {
+          ctx.fillStyle = '#FFD700';
+          ctx.fillRect(ix, iy, item.w, item.h);
+          ctx.fillStyle = '#FFA500';
+          ctx.fillRect(ix + 2, iy + 2, item.w - 4, item.h - 4);
+        }
+      }
+    });
+
+    // Player
+    drawPenguin(player.x, player.y);
+
+    // Game over screen
+    if(!gameRunning) {
+      ctx.fillStyle = 'rgba(0,0,0,0.7)';
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = '#fff';
+      ctx.font = '32px system-ui, Arial';
+      ctx.textAlign = 'center';
+      ctx.fillText('Game Over', W/2, H/2 - 20);
+      ctx.font = '16px system-ui, Arial';
+      ctx.fillText('Press R to restart', W/2, H/2 + 20);
+    }
+  }
+
+  function loop(){
+    update();
+    draw();
+    if(gameRunning) requestAnimationFrame(loop);
+  }
+
+  // Controls
+  window.addEventListener('keydown', (e) => {
+    keys[e.code] = true;
+    if(e.code === 'KeyR' && !gameRunning) {
+      reset();
+    }
+    e.preventDefault();
+  });
+
+  window.addEventListener('keyup', (e) => {
+    keys[e.code] = false;
+  });
+
+  document.getElementById('restartBtn').addEventListener('click', reset);
+
+  // Start game
+  updateUI();
+  loop();
+
+  // Debug
+  window._mario = { reset, player, camera };
+})();
+</script>
+</body>
+</html>
